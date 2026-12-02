@@ -1,0 +1,664 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>夜间自行车灯光系统 · 架构与开发说明</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --bg-2: #0e1524;
+      --card: rgba(18, 28, 46, 0.88);
+      --line: rgba(140, 170, 210, 0.18);
+      --text: #e8eef7;
+      --muted: #93a0b8;
+      --cyan: #4fd1c5;
+      --amber: #f5a623;
+      --red: #e23d3d;
+      --ok: #6ee7b7;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font: 16px/1.7 "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: var(--text);
+      background:
+        radial-gradient(1200px 600px at 20% -10%, rgba(79, 209, 197, 0.08), transparent 50%),
+        radial-gradient(900px 500px at 100% 10%, rgba(245, 166, 35, 0.07), transparent 45%),
+        var(--bg);
+    }
+    a { color: var(--cyan); }
+    header {
+      padding: 48px 24px 24px;
+      max-width: 1100px;
+      margin: 0 auto;
+    }
+    header p.kicker {
+      color: var(--cyan);
+      letter-spacing: 0.12em;
+      font-size: 12px;
+      text-transform: uppercase;
+      margin: 0 0 8px;
+    }
+    h1 { font-size: 32px; margin: 0 0 8px; font-weight: 700; }
+    .lead { color: var(--muted); max-width: 46em; margin: 0; }
+    nav {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      backdrop-filter: blur(12px);
+      background: rgba(7, 11, 20, 0.82);
+      border-bottom: 1px solid var(--line);
+    }
+    nav ul {
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: 10px 24px;
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      list-style: none;
+    }
+    nav a {
+      color: var(--text);
+      text-decoration: none;
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid transparent;
+      font-size: 14px;
+    }
+    nav a:hover { border-color: var(--line); background: rgba(255,255,255,0.04); }
+    main { max-width: 1100px; margin: 0 auto; padding: 16px 24px 80px; }
+    section {
+      margin: 36px 0;
+      padding: 28px;
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 20px;
+    }
+    h2 { margin: 0 0 8px; font-size: 22px; }
+    h3 { margin: 20px 0 8px; font-size: 16px; color: #d5def0; }
+    .hint { color: var(--muted); margin: 0 0 20px; }
+    .diagram {
+      position: relative;
+      display: grid;
+      grid-template-columns: 1fr 160px 1fr;
+      grid-template-areas:
+        "optl  front  optr"
+        "bar   link   bar2"
+        ".     hub    ."
+        "tail  tail   tail";
+      gap: 12px 16px;
+      align-items: stretch;
+      padding: 12px 0 8px;
+    }
+    .bar { grid-area: bar; }
+    .bar2 { grid-area: bar2; visibility: hidden; }
+    .front { grid-area: front; }
+    .optl { grid-area: optl; }
+    .optr { grid-area: optr; }
+    .hub { grid-area: hub; }
+    .tail { grid-area: tail; }
+    .link {
+      grid-area: link;
+      position: relative;
+      min-height: 92px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+    .node {
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 14px 16px;
+      background: var(--bg-2);
+      box-shadow: 0 8px 30px rgba(0,0,0,0.25);
+    }
+    .node h3 { margin: 0 0 4px; }
+    .node p { margin: 0; color: var(--muted); font-size: 13px; }
+    .node.optional { opacity: 0.62; border-style: dashed; }
+    .node.hub {
+      border-color: rgba(79, 209, 197, 0.45);
+      box-shadow: 0 0 0 1px rgba(79, 209, 197, 0.12), 0 10px 28px rgba(0,0,0,0.3);
+    }
+    .node.s3 { border-color: rgba(79, 209, 197, 0.4); }
+    .tag {
+      display: inline-block;
+      font-size: 11px;
+      letter-spacing: 0.06em;
+      padding: 2px 8px;
+      border-radius: 999px;
+      margin-bottom: 8px;
+      color: var(--bg);
+      background: var(--cyan);
+      font-weight: 700;
+    }
+    .tag.later { background: #64748b; color: #fff; }
+    .tag.power { background: #334155; color: #dbe7f5; }
+    .tag.cancelled { background: #3f4a5c; color: #cbd5e1; text-decoration: line-through; }
+    .wire {
+      width: 3px;
+      flex: 1;
+      min-height: 72px;
+      border-radius: 4px;
+      background: linear-gradient(to bottom, rgba(79,209,197,0.15), rgba(79,209,197,0.7), rgba(79,209,197,0.15));
+      position: relative;
+      overflow: hidden;
+    }
+    .pkt {
+      position: absolute;
+      left: 50%;
+      width: 10px;
+      height: 10px;
+      margin-left: -5px;
+      border-radius: 50%;
+      background: #fff;
+      box-shadow: 0 0 10px 4px var(--cyan);
+      animation: down 1.6s linear infinite;
+    }
+    .pkt.ack {
+      background: var(--ok);
+      box-shadow: 0 0 10px 4px var(--ok);
+      animation: up 1.6s linear infinite;
+      animation-delay: 0.8s;
+    }
+    @keyframes down {
+      0% { top: -8px; opacity: 0; }
+      12% { opacity: 1; }
+      88% { opacity: 1; }
+      100% { top: calc(100% - 2px); opacity: 0; }
+    }
+    @keyframes up {
+      0% { top: calc(100% - 2px); opacity: 0; }
+      12% { opacity: 1; }
+      88% { opacity: 1; }
+      100% { top: -8px; opacity: 0; }
+    }
+    .link-label {
+      font-size: 12px;
+      color: var(--cyan);
+      text-align: center;
+      margin-top: 6px;
+      letter-spacing: 0.04em;
+    }
+    .rear-unit {
+      margin: 8px 0 10px;
+    }
+    .rear-body {
+      max-width: 420px;
+      margin: 0 auto;
+      padding: 10px 14px 12px;
+      border-radius: 10px 10px 14px 14px;
+      background: linear-gradient(180deg, #1a2436, #101826);
+      border: 1px solid rgba(160, 180, 210, 0.22);
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.06), 0 10px 24px rgba(0,0,0,0.35);
+    }
+    .rear-face {
+      display: grid;
+      grid-template-columns: 52px 1fr 52px;
+      gap: 6px;
+      height: 28px;
+      border-radius: 5px;
+      overflow: hidden;
+      background: #0a0e16;
+    }
+    .amber-end {
+      background: #3b3422;
+      box-shadow: inset 0 0 8px rgba(0,0,0,0.35);
+    }
+    .red-core {
+      background: linear-gradient(180deg, #ff6b6b, var(--red) 40%, #8a1f1f);
+      box-shadow: 0 0 16px rgba(226, 61, 61, 0.55);
+    }
+    body:not([data-mode="fail"]) .red-core { animation: glow 1.8s ease-in-out infinite; }
+    body[data-mode="left"] .amber-end.left,
+    body[data-mode="right"] .amber-end.right,
+    body[data-mode="hazard"] .amber-end {
+      background: linear-gradient(180deg, #ffd27a, var(--amber));
+      box-shadow: 0 0 14px var(--amber);
+      animation: blink 0.5s steps(1) infinite;
+    }
+    .windows {
+      display: flex;
+      justify-content: space-between;
+      padding: 10px 18px 0;
+      position: relative;
+    }
+    .glass {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      background:
+        radial-gradient(circle at 32% 28%, rgba(230,240,255,0.55), transparent 28%),
+        radial-gradient(circle at 50% 55%, #2a3548 0 46%, #151c28 70%, #6b7c94 100%);
+      border: 2px solid rgba(190, 210, 230, 0.45);
+      box-shadow: inset 0 -4px 8px rgba(0,0,0,0.4), 0 2px 6px rgba(0,0,0,0.3);
+      position: relative;
+    }
+    .glass::after {
+      content: "";
+      position: absolute;
+      left: 50%;
+      top: 100%;
+      width: 3px;
+      height: 22px;
+      margin-left: -1.5px;
+      border-radius: 2px;
+      background: linear-gradient(to bottom, rgba(245,166,35,0), rgba(245,166,35,0));
+      pointer-events: none;
+    }
+    body[data-mode="left"] .glass.left,
+    body[data-mode="right"] .glass.right,
+    body[data-mode="hazard"] .glass {
+      background:
+        radial-gradient(circle at 32% 28%, #fff6d6, transparent 32%),
+        radial-gradient(circle at 50% 55%, #ffe08a 0 42%, var(--amber) 70%, #8a5a10 100%);
+      box-shadow: 0 0 16px rgba(245,166,35,0.85), inset 0 0 8px rgba(255,255,255,0.35);
+      animation: blink 0.5s steps(1) infinite;
+    }
+    body[data-mode="left"] .glass.left::after,
+    body[data-mode="right"] .glass.right::after,
+    body[data-mode="hazard"] .glass::after {
+      background: linear-gradient(to bottom, rgba(245,166,35,0.95), rgba(245,166,35,0.15));
+      box-shadow: 0 0 10px rgba(245,166,35,0.6);
+    }
+    .ground {
+      display: flex;
+      justify-content: space-between;
+      max-width: 420px;
+      margin: 4px auto 0;
+      padding: 0 28px;
+    }
+    .chev {
+      width: 0;
+      height: 0;
+      margin: 8px 0 4px;
+      border-style: solid;
+      filter: drop-shadow(0 0 8px rgba(245,166,35,0.15));
+    }
+    .chev.left {
+      border-width: 14px 26px 14px 0;
+      border-color: transparent #3b3422 transparent transparent;
+    }
+    .chev.right {
+      border-width: 14px 0 14px 26px;
+      border-color: transparent transparent transparent #3b3422;
+    }
+    body[data-mode="left"] .chev.left,
+    body[data-mode="hazard"] .chev.left {
+      border-right-color: var(--amber);
+      filter: drop-shadow(0 0 12px var(--amber));
+      animation: blink 0.5s steps(1) infinite;
+    }
+    body[data-mode="right"] .chev.right,
+    body[data-mode="hazard"] .chev.right {
+      border-left-color: var(--amber);
+      filter: drop-shadow(0 0 12px var(--amber));
+      animation: blink 0.5s steps(1) infinite;
+    }
+    @keyframes blink { 50% { opacity: 0.15; } }
+    @keyframes glow {
+      50% { box-shadow: 0 0 22px rgba(226, 61, 61, 0.85); }
+    }
+    body[data-mode="fail"] .wire { filter: grayscale(1) brightness(0.4); }
+    body[data-mode="fail"] .pkt { animation-play-state: paused; opacity: 0; }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin: 18px 0 0;
+    }
+    .controls button {
+      border: 1px solid var(--line);
+      background: #121a2a;
+      color: var(--text);
+      border-radius: 999px;
+      padding: 7px 14px;
+      cursor: pointer;
+      font: inherit;
+      font-size: 13px;
+    }
+    .controls button:hover { border-color: var(--cyan); }
+    .controls button.active {
+      background: rgba(79, 209, 197, 0.16);
+      border-color: var(--cyan);
+      color: #d9fffa;
+    }
+    .controls button.danger.active {
+      background: rgba(226, 61, 61, 0.16);
+      border-color: var(--red);
+    }
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      margin-top: 16px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .legend i {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      margin-right: 6px;
+    }
+    .cancel-note {
+      margin: 16px 0 0;
+      padding: 10px 14px;
+      border-left: 3px solid #64748b;
+      color: var(--muted);
+      background: rgba(100,116,139,0.08);
+      border-radius: 0 10px 10px 0;
+      font-size: 14px;
+    }
+    .optics {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 8px;
+      margin: 14px 0 8px;
+    }
+    .optics div {
+      background: #080d16;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 10px 8px;
+      text-align: center;
+      font-size: 12px;
+      color: #d7e3f5;
+      position: relative;
+    }
+    .optics div strong { display: block; font-size: 13px; margin-bottom: 2px; color: var(--text); }
+    .optics div span { color: var(--muted); }
+    .optics div:not(:last-child)::after {
+      content: "→";
+      position: absolute;
+      right: -10px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: var(--cyan);
+      font-size: 14px;
+      z-index: 1;
+    }
+    .sources { color: var(--muted); font-size: 13px; }
+    .sources li { margin: 0 0 6px; }
+    pre, code {
+      font-family: "Cascadia Code", "Consolas", "SF Mono", monospace;
+    }
+    pre {
+      background: #080d16;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 16px 18px;
+      overflow: auto;
+      font-size: 13px;
+      line-height: 1.55;
+      color: #d7e3f5;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 14px;
+    }
+    th, td {
+      text-align: left;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--line);
+      vertical-align: top;
+    }
+    th { color: var(--muted); font-weight: 600; }
+    .steps { list-style: none; padding: 0; margin: 0; }
+    .steps li {
+      display: grid;
+      grid-template-columns: 42px 1fr;
+      gap: 12px;
+      margin: 0 0 14px;
+      align-items: start;
+    }
+    .steps b.num {
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+      display: grid;
+      place-items: center;
+      background: rgba(79, 209, 197, 0.12);
+      color: var(--cyan);
+    }
+    .steps strong { display: block; }
+    .steps span { color: var(--muted); font-size: 14px; }
+    footer { color: var(--muted); font-size: 13px; max-width: 1100px; margin: 0 auto; padding: 0 24px 48px; }
+    @media (max-width: 800px) {
+      .diagram {
+        grid-template-columns: 1fr 1fr;
+        grid-template-areas:
+          "front front"
+          "optl  optr"
+          "bar   bar"
+          "link  link"
+          "hub   hub"
+          "tail  tail";
+      }
+      .bar2 { display: none; }
+      .link { min-height: 64px; }
+      .wire { min-height: 48px; width: min(72%, 220px); height: 3px; min-width: 120px; }
+      @keyframes down {
+        0% { left: 0; top: -4px; opacity: 0; }
+        12% { opacity: 1; }
+        88% { opacity: 1; }
+        100% { left: calc(100% - 8px); top: -4px; opacity: 0; }
+      }
+      @keyframes up {
+        0% { left: calc(100% - 8px); top: -4px; opacity: 0; }
+        12% { opacity: 1; }
+        88% { opacity: 1; }
+        100% { left: 0; top: -4px; opacity: 0; }
+      }
+      .optics { grid-template-columns: 1fr; }
+      .optics div:not(:last-child)::after {
+        content: "↓";
+        right: 50%;
+        top: auto;
+        bottom: -14px;
+        transform: translateX(50%);
+      }
+    }
+  </style>
+</head>
+<body data-mode="idle">
+  <header>
+    <p class="kicker">Bicycle Light · ESP-IDF</p>
+    <h1>夜间自行车灯光系统</h1>
+    <p class="lead">车把 ESP32-S3 发令，车后 ESP32-C3 做灯枢纽，中间用 ESP-NOW 单播传完整灯态。车后现在是一只红黄一体的矩形尾灯模组：后面给后方看红灯和琥珀色转向，左右两端下面各有圆形玻璃透光窗，把内部图案打到地面。座管环形灯座已取消。本页是功能测试阶段的架构、仓库拆分、命令协议和开发顺序，不涉及改 Git 仓库本身。</p>
+  </header>
+  <nav>
+    <ul>
+      <li><a href="#arch">系统架构</a></li>
+      <li><a href="#optics">光学原理</a></li>
+      <li><a href="#repo">仓库拆分</a></li>
+      <li><a href="#proto">命令协议</a></li>
+      <li><a href="#order">开发顺序</a></li>
+    </ul>
+  </nav>
+  <main>
+    <section id="arch">
+      <h2>1. 系统架构</h2>
+      <p class="hint">点下面的按钮可以看左转、右转、双闪和无线断链时的灯态。断链时红色尾灯保持常亮，左右地面图案关掉。</p>
+      <div class="diagram">
+        <div class="node optional optl">
+          <span class="tag later">后续可选</span>
+          <h3>手机 BLE</h3>
+          <p>挂在车把 S3 上，不直接指挥后灯。</p>
+        </div>
+        <div class="node optional front">
+          <span class="tag later">后续可选</span>
+          <h3>前方导航投影</h3>
+          <p>靠近车把，有线接到前板。可参考车后这套灯源 + 图案 + 玻璃 / 透镜投出，第一版不做。</p>
+        </div>
+        <div class="node optional optr">
+          <span class="tag later">后续可选</span>
+          <h3>车把触摸屏</h3>
+          <p>第一版先用按键或串口发令，屏幕稍后加。</p>
+        </div>
+        <div class="node s3 bar">
+          <span class="tag">车把</span>
+          <h3>ESP32-S3</h3>
+          <p>人机交互与发令。供电 5V/2A 足够。每 200ms 向后部发送当前完整灯态。</p>
+        </div>
+        <div class="bar2"></div>
+        <div class="link">
+          <div class="wire">
+            <span class="pkt"></span>
+            <span class="pkt ack"></span>
+          </div>
+          <div class="link-label">ESP-NOW 单播<br>无 SoftAP / 路由 / HTTP</div>
+        </div>
+        <div class="node hub">
+          <span class="tag">车后枢纽</span>
+          <h3>ESP32-C3</h3>
+          <p>只做灯控执行，驱动下面这一只集成尾灯模组。上电或超过 1 秒收不到有效包，进入断链保护。</p>
+        </div>
+        <div class="node tail">
+          <span class="tag" style="background:var(--red)">车后灯模组</span>
+          <h3>红黄一体矩形尾灯</h3>
+          <div class="rear-unit" aria-hidden="true">
+            <div class="rear-body">
+              <div class="rear-face">
+                <span class="amber-end left"></span>
+                <span class="red-core"></span>
+                <span class="amber-end right"></span>
+              </div>
+              <div class="windows">
+                <span class="glass left" title="左侧圆形透光窗"></span>
+                <span class="glass right" title="右侧圆形透光窗"></span>
+              </div>
+            </div>
+            <div class="ground">
+              <div class="chev left"></div>
+              <div class="chev right"></div>
+            </div>
+          </div>
+          <p>后面是红色尾灯与琥珀色转向；左右两端下面各有圆形玻璃透光窗，图案从壳体内部照射，经圆窗投到地面。不再使用独立环灯、独立尾灯条和两只独立地面箭头机。</p>
+        </div>
+      </div>
+      <div class="controls">
+        <button type="button" data-mode="idle" class="active">直行 / 空闲</button>
+        <button type="button" data-mode="left">左转</button>
+        <button type="button" data-mode="right">右转</button>
+        <button type="button" data-mode="hazard">双闪</button>
+        <button type="button" data-mode="fail" class="danger">模拟断链</button>
+      </div>
+      <div class="legend">
+        <span><i style="background:var(--cyan)"></i>命令下行 / 应答上行</span>
+        <span><i style="background:var(--amber)"></i>转向与地面图案</span>
+        <span><i style="background:var(--red)"></i>红色尾灯常亮</span>
+        <span><i style="background:#64748b"></i>后续才做的模块</span>
+      </div>
+      <p class="cancel-note"><b>座管环形灯座：已取消。</b>不再作为待定制结构件，也不再由 C3 驱动独立座管环灯。更早的俯视配置图若仍画出环灯和分体箭头灯，以本页为准。</p>
+      <h3>供电与接线</h3>
+      <p>车把、车后各用一块 USB-C 充电、5V 输出的充电宝（锂离子）。车把 5V/2A 足够；车后只给开发板可用 2A。取消环灯后电流会少一截，但集成尾灯模组的实测电流还没有，车后带灯仍建议先按 5V/3A 预留，测完再改。灯具 5V 直接接充电宝，不要从开发板的 5V 引脚取电，地线共用。先在开发板上做原型，再画定制 PCB。</p>
+    </section>
+
+    <section id="optics">
+      <h2>1.1 圆形玻璃把图案打到地面：光学原理</h2>
+      <p class="hint">下面按公开的投影灯资料说明典型光路，用来指导前方导航投影如何复用这套「玻璃透过」思路。没有拆过这只尾灯，不把某一种内部结构写成既定事实。</p>
+      <div class="optics" aria-hidden="true">
+        <div><strong>1. 光源</strong><span>通常是 LED</span></div>
+        <div><strong>2. 聚光 / 准直</strong><span>聚光镜或准直镜把光收拢、照匀</span></div>
+        <div><strong>3. 图案</strong><span>掩膜、片门或微透镜阵列</span></div>
+        <div><strong>4. 投影透镜</strong><span>把图案聚焦到设定距离</span></div>
+        <div><strong>5. 地面图像</strong><span>圆窗出光，路面成图</span></div>
+      </div>
+      <p>要把壳体里的图案较清楚地打到地面，光路更接近一台缩小的幻灯机，而不是「灯泡外面盖一块磨砂玻璃再往下洒光」。舞台和标识用的 gobo 投影，以及摩托车地面箭头 / 徽标投影灯，常见路径都是：LED 先经聚光镜或准直镜把光收拢并尽量照匀；光再穿过带图案的掩膜（金属或玻璃片门，也叫 gobo：镂空处透光，其余挡住）；最后由投影透镜把这个光图案聚焦到设定距离的路面上。单片透镜会把像左右颠倒并上下翻转，所以片门上的图案通常要预先做反。安装高度或俯角和设计距离不一致时，地面图案就会发糊。</p>
+      <p>更薄的车规或摩托模块里，常用微透镜阵列（MLA）：许多微小透镜通道各自投出同一幅图案，再在地面上重叠成一幅更均匀的图。传统 MLA 仍可带一层吸收型掩膜；也有方案把图案做到透镜形状里，去掉掩膜以减少吸光。TIR（全内反射）透镜更常见的用途是把 LED 侧向漏光高效收成一束照明光，适合做均匀光斑或截止线，它本身一般不负责把精细图案成像到地面。若地面上还能看出箭头或图形轮廓，底部那两块圆形玻璃更可能是投影透镜，或只是罩在内部透镜外面的透明保护窗。</p>
+      <p>这和真正的「散射」不是一回事。磨砂玻璃、霜面或扩散片会打乱波前、把光洒匀，适合消除亮斑或做柔光，但会把图案边缘抹掉。口里说的「经圆形玻璃散射出去」，更宜理解为光从圆窗透出并打到地面；只要还希望路面上有锁得住的图案，就不要把圆窗做成霜面扩散片。前方导航投影可以复用同一条光路：灯源、图案（转向符号或距离字形）、玻璃或透镜再投到车前路面。它仍装在车把附近，有线接到前板 ESP32-S3，属于后续可选，不是第一版必做。具体用经典片门还是 MLA、圆窗到底是透镜还是保护玻璃，要等实机观察或厂家结构说明后再定。</p>
+      <h3>查阅来源与不确定项</h3>
+      <ul class="sources">
+        <li><a href="https://www.gobogroup.com/tech/aboutprojection.html">Gobo Group：投影基本结构（光源、聚光、图像、物镜）及像面倒置</a></li>
+        <li><a href="https://www.coyolighting.com/gobo-projector-how-to-project-logos-images-and-patterns/">COYO Lighting：LED → 聚光 / 反射 → gobo 模板 → 投影透镜 → 墙面或地面</a></li>
+        <li><a href="https://arvroptical.com/optical-projection-lens-for-motorcycle-guide/">ARVR Optical：摩托车地面投影模组的四段光路，以及掩膜透镜与 MLA 的对比</a></li>
+        <li><a href="https://arvroptical.com/how-motorcycle-mla-projection-lights-work/">ARVR Optical：MLA 逐步光路，并明确区分普通洒地灯的柔光与可成像的投影</a></li>
+        <li><a href="https://www.artc.org.tw/tw/knowledge/articles/13489">车辆研究测试中心（ARTC）：车外投影常见技术含 DLP、LED 阵列和 MLA</a></li>
+        <li><a href="https://www.iof.fraunhofer.de/en/pressrelease/2024/projected-turn-signal.html">Fraunhofer IOF：微光学地面转向投影，以及带吸收掩膜与无掩膜 MLA 的差异</a></li>
+        <li><a href="https://www.edmundoptics.com/knowledge-center/application-notes/optics/diffuser-selection-guide/">Edmund Optics：磨砂 / 扩散玻璃用于匀光散射，不是用来保留清晰图案</a></li>
+        <li><a href="https://www.diodedynamics.com/pages/led-optics">Diode Dynamics：TIR 主要用于高效收光和整形照明光束</a></li>
+      </ul>
+      <p class="hint" style="margin-top:12px">尚未拆开这只矩形尾灯，也没有它的内部照片或型号资料，因此内部到底是片门加透镜还是 MLA、圆形玻璃是透镜还是保护窗、焦距和投射距离是多少，都还不能写死。附件和更早的夜骑俯视图仍是旧方案（座管环灯、独立尾灯条、两只独立地面箭头灯），不能用来核对这只一体灯的内部结构。</p>
+    </section>
+
+    <section id="repo">
+      <h2>2. 仓库拆分方案</h2>
+      <p class="hint">当前 Git 仓库仍是一份官方 <code>examples/wifi/espnow</code> 示例，两边烧的是同一份工程。等开始改仓库时，再拆成下面三块。继续走官方 ESP-IDF，不改 Arduino 主线。</p>
+<pre>Bicycle_Light/
+├── common/
+│   └── bl_protocol.h          # 共享报文、枚举、CRC
+├── handlebar_s3/              # 车把工程，目标芯片 esp32s3
+│   ├── CMakeLists.txt
+│   ├── sdkconfig.defaults
+│   └── main/
+└── rear_c3/                   # 车后工程，目标芯片 esp32c3
+    ├── CMakeLists.txt
+    ├── sdkconfig.defaults
+    └── main/</pre>
+      <ul>
+        <li>对端 MAC 先写进各自的 Kconfig，稳定后可再放到 NVS。日志里已见一侧地址，另一侧要从那块板的启动日志里补上 STA MAC。</li>
+        <li>已知对端 MAC 后，不再做广播发现；只做 ESP-NOW peer 单播。</li>
+        <li>不做 SoftAP、路由器或 HTTP。</li>
+      </ul>
+    </section>
+
+    <section id="proto">
+      <h2>3. 命令协议</h2>
+      <p class="hint">每帧都带当前完整灯态，心跳也带同样的字段，避免边沿命令丢包后两边状态不一致。报文很小，远低于 ESP-NOW 载荷上限。座管环灯已取消，但第一版先不改报文长度，以免两边对不齐；<code>ring_mode</code> 保持字段、实现时置 <code>OFF</code>。</p>
+      <table>
+        <thead>
+          <tr><th>字段</th><th>长度</th><th>说明</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>magic</code></td><td>1 字节</td><td>固定 <code>0xB1</code>，用于快速识别</td></tr>
+          <tr><td><code>version</code></td><td>1 字节</td><td>当前为 <code>1</code></td></tr>
+          <tr><td><code>type</code></td><td>1 字节</td><td><code>HEARTBEAT=1</code>，<code>CMD=2</code>，<code>ACK=3</code>，<code>STATE=4</code></td></tr>
+          <tr><td><code>seq</code></td><td>1 字节</td><td>序号，ACK 原样带回</td></tr>
+          <tr><td><code>turn</code></td><td>1 字节</td><td><code>NONE=0</code>，<code>LEFT=1</code>，<code>RIGHT=2</code>，<code>HAZARD=3</code>。车后据此点亮矩形体后端的琥珀色转向，以及对应一侧底部圆窗的地面图案。</td></tr>
+          <tr><td><code>ring_mode</code></td><td>1 字节</td><td>已取消座管环灯。字段暂留：<code>OFF=0</code>，<code>AMBIENT=1</code>，<code>CHASE=2</code>，<code>REAR_RED=3</code>。第一版发送和执行都按 <code>OFF</code>。</td></tr>
+          <tr><td><code>brightness</code></td><td>1 字节</td><td>总亮度 0–255</td></tr>
+          <tr><td><code>flags</code></td><td>1 字节</td><td>bit0 = 1 表示红色尾灯常亮（默认置位）</td></tr>
+          <tr><td><code>crc16</code></td><td>2 字节</td><td>对前面字段做 CRC16，校验失败则丢弃</td></tr>
+        </tbody>
+      </table>
+      <h3>时序与断链</h3>
+      <ul>
+        <li>车把每 200ms 发一帧（心跳或命令，都带当前灯态）。</li>
+        <li>车后收到有效 CMD 后回 ACK，必要时也可回 STATE。</li>
+        <li>车后上电尚未建链，或超过 1 秒收不到有效包：矩形体后面的红色尾灯常亮，左右琥珀色转向和底部地面图案都关闭。</li>
+      </ul>
+    </section>
+
+    <section id="order">
+      <h2>4. 开发顺序</h2>
+      <ol class="steps">
+        <li><b class="num">1</b><div><strong>拆成两套 IDF 工程</strong><span>放入共享协议头，固定 peer MAC，打通心跳和 ACK，用串口确认单播稳定。取消广播发现。</span></div></li>
+        <li><b class="num">2</b><div><strong>落地协议解析</strong><span>先不接灯，两边打印收到的转向、亮度和保留中的 ring_mode，确认校验和序号正确。</span></div></li>
+        <li><b class="num">3</b><div><strong>车后接集成尾灯模组</strong><span>由 C3 驱动这一只模组：后面红黄，底部左右圆窗投地图。按模组实际接口用 GPIO 加 MOSFET，或接它自带的控制线。灯具 5V 直接接充电宝，共地。不再接座管环灯。</span></div></li>
+        <li><b class="num">4</b><div><strong>车把先用按键或串口发令</strong><span>模拟左转、右转、双闪和关闭。屏幕与 I2C 触摸放到后面。</span></div></li>
+        <li><b class="num">5</b><div><strong>夜间实车测试</strong><span>看后方红黄是否清楚、地面图案是否锁得住、断链是否保住红尾灯并关掉左右地面图案，以及车后电流。带灯建议先按 5V/3A 预留。</span></div></li>
+        <li><b class="num">6</b><div><strong>可选功能</strong><span>车把屏、手机 BLE、前方导航投影（参考同一套玻璃 / 透镜投影光路）。</span></div></li>
+        <li><b class="num">7</b><div><strong>再画定制 PCB</strong><span>壳体、夹具、防水和连接器按装车位置做，不再设计环形灯座。</span></div></li>
+      </ol>
+    </section>
+  </main>
+  <footer>
+    更细的模块划分、接口和待办见同目录下的 <a href="./development.md">development.md</a>。那份文档会在后续开发中继续补充。
+  </footer>
+  <script>
+    const buttons = document.querySelectorAll(".controls button");
+    buttons.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.body.dataset.mode = btn.dataset.mode;
+        buttons.forEach((b) => b.classList.toggle("active", b === btn));
+      });
+    });
+  </script>
+</body>
+</html>
